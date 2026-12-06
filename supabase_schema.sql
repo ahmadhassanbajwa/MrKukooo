@@ -130,8 +130,13 @@ CREATE TABLE IF NOT EXISTS public.branches (
     address TEXT,
     lat NUMERIC,
     lng NUMERIC,
-    maps_link TEXT
+    maps_link TEXT,
+    delivery_zones JSONB NOT NULL DEFAULT '[{"maxRadius":5,"charge":0},{"maxRadius":15,"charge":150}]'::jsonb
 );
+
+ALTER TABLE public.branches
+  ADD COLUMN IF NOT EXISTS delivery_zones JSONB NOT NULL
+  DEFAULT '[{"maxRadius":5,"charge":0},{"maxRadius":15,"charge":150}]'::jsonb;
 
 -- 9. Users (Staff Roles)
 -- Create each account in Supabase Auth, then insert its Auth user UUID and role

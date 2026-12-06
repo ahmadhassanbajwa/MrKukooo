@@ -76,7 +76,13 @@ export let supabase = null;
 
 if (isSupabaseConfigured) {
   try {
-    supabase = createClient(supabaseUrl, supabaseAnonKey);
+    supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+    });
     console.log("Supabase initialized successfully.");
   } catch (error) {
     console.error("Supabase initialization failed:", error);
@@ -103,25 +109,230 @@ const runDbOperation = async (supabaseOp, localOp) => {
   return await localOp();
 };
 
-const hasSupabaseSession = async () => {
-  if (!isSupabaseConfigured || !supabase) return false;
-  const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
-  return !!data.session;
+const STAFF_AUTH_CACHE_KEY = 'kukooo_staff_role_cache';
+const STAFF_ROLE_REVALIDATE_MS = 5 * 60 * 1000;
+let memoryStaffAuthCache = null;
+let inFlightSessionPromise = null;
+let inFlightRolePromise = null;
+
+const isValidStaffRole = (role) => ['manager', 'employee'].includes(role);
+
+export const getCachedStaffAuth = () => {
+  if (memoryStaffAuthCache && isValidStaffRole(memoryStaffAuthCache.role)) {
+    return memoryStaffAuthCache;
+  }
+  try {
+    const raw = localStorage.getItem(STAFF_AUTH_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.uid && isValidStaffRole(parsed.role)) {
+      memoryStaffAuthCache = parsed;
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed cache
+  }
+  return null;
 };
 
-export const getAuthenticatedStaffRole = async () => {
+const setCachedStaffAuth = ({ uid, email = '', role }) => {
+  if (!uid || !isValidStaffRole(role)) return;
+  const entry = { uid, email, role, updatedAt: Date.now() };
+  memoryStaffAuthCache = entry;
+  try {
+    localStorage.setItem(STAFF_AUTH_CACHE_KEY, JSON.stringify(entry));
+    localStorage.setItem('kukooo_session', role);
+  } catch (err) {
+    console.warn('Could not persist staff auth cache:', err);
+  }
+};
+
+export const clearCachedStaffAuth = () => {
+  memoryStaffAuthCache = null;
+  try {
+    localStorage.removeItem(STAFF_AUTH_CACHE_KEY);
+  } catch {
+    // Ignore storage error
+  }
+};
+
+export const isTransientAuthError = (error) => {
+  if (!error) return false;
+  const msg = `${error.message || ''} ${error.code || ''} ${error.name || ''}`.toLowerCase();
+  if (
+    msg.includes('invalid_grant') ||
+    msg.includes('refresh_token_not_found') ||
+    msg.includes('invalid refresh token') ||
+    msg.includes('user not found') ||
+    (msg.includes('jwt expired') && error.status === 401)
+  ) {
+    return false;
+  }
+  return (
+    error.name === 'AuthRetryableFetchError' ||
+    error.status === 0 ||
+    msg.includes('timeout') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch') ||
+    msg.includes('lock') ||
+    msg.includes('abort') ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  );
+};
+
+const getSafeSupabaseSession = async () => {
   if (!isSupabaseConfigured || !supabase) return null;
-  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-  if (sessionError) throw sessionError;
-  if (!sessionData.session) return null;
-  const { data, error } = await supabase
-    .from('users')
-    .select('role')
-    .eq('id', sessionData.session.user.id)
-    .maybeSingle();
+  if (inFlightSessionPromise) return inFlightSessionPromise;
+
+  inFlightSessionPromise = (async () => {
+    const { data, error } = await withTimeout(supabase.auth.getSession(), 5000);
+    if (error) throw error;
+
+    const session = data?.session || null;
+    if (!session) return null;
+
+    // Proactively refresh access token if expired or expiring within 60 seconds
+    const expiresAtMs = (session.expires_at || 0) * 1000;
+    if (expiresAtMs > 0 && expiresAtMs <= Date.now() + 60_000) {
+      try {
+        const { data: refreshed, error: refreshError } = await withTimeout(
+          supabase.auth.refreshSession(),
+          6000
+        );
+        if (refreshError) {
+          if (isTransientAuthError(refreshError)) {
+            return session;
+          }
+          throw refreshError;
+        }
+        return refreshed?.session || session;
+      } catch (refreshErr) {
+        if (isTransientAuthError(refreshErr)) {
+          return session;
+        }
+        throw refreshErr;
+      }
+    }
+
+    return session;
+  })().finally(() => {
+    inFlightSessionPromise = null;
+  });
+
+  return inFlightSessionPromise;
+};
+
+const hasSupabaseSession = async () => {
+  if (!isSupabaseConfigured || !supabase) return false;
+  try {
+    const session = await getSafeSupabaseSession();
+    return !!session;
+  } catch (error) {
+    if (isTransientAuthError(error)) {
+      return !!getCachedStaffAuth();
+    }
+    throw error;
+  }
+};
+
+const fetchAndCacheUserRole = async (user) => {
+  const { data, error } = await withTimeout(
+    supabase
+      .from('users')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle(),
+    5000
+  );
   if (error) throw error;
-  return ['manager', 'employee'].includes(data?.role) ? data.role : null;
+  if (isValidStaffRole(data?.role)) {
+    setCachedStaffAuth({ uid: user.id, email: user.email || '', role: data.role });
+    return data.role;
+  }
+  clearCachedStaffAuth();
+  return null;
+};
+
+export const getAuthenticatedStaffRole = async ({ forceRefresh = false } = {}) => {
+  if (!isSupabaseConfigured || !supabase) return null;
+  if (!forceRefresh && inFlightRolePromise) return inFlightRolePromise;
+
+  const lookupPromise = (async () => {
+    const cached = getCachedStaffAuth();
+    let session;
+
+    try {
+      session = await getSafeSupabaseSession();
+    } catch (sessionError) {
+      if (isTransientAuthError(sessionError) && cached) {
+        return cached.role;
+      }
+      throw sessionError;
+    }
+
+    if (!session) {
+      // If offline while Supabase auto-refresh hasn't hydrated, keep cached role until back online
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && cached) {
+        return cached.role;
+      }
+      clearCachedStaffAuth();
+      return null;
+    }
+
+    if (!forceRefresh && cached && cached.uid === session.user.id) {
+      // Revalidate stale cache silently in background without blocking or invalidating on transient errors
+      if (Date.now() - (cached.updatedAt || 0) > STAFF_ROLE_REVALIDATE_MS) {
+        fetchAndCacheUserRole(session.user).catch((err) => {
+          if (!isTransientAuthError(err)) {
+            console.warn('Background staff role revalidation failed:', err);
+          }
+        });
+      }
+      return cached.role;
+    }
+
+    try {
+      return await fetchAndCacheUserRole(session.user);
+    } catch (roleError) {
+      if (isTransientAuthError(roleError) && cached && cached.uid === session.user.id) {
+        return cached.role;
+      }
+      throw roleError;
+    }
+  })();
+
+  if (!forceRefresh) {
+    inFlightRolePromise = lookupPromise.finally(() => {
+      inFlightRolePromise = null;
+    });
+    return inFlightRolePromise;
+  }
+
+  return lookupPromise;
+};
+
+export const subscribeToAuthSessionChanges = (onSignedOut) => {
+  if (!isSupabaseConfigured || !supabase) return () => {};
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT') {
+      clearCachedStaffAuth();
+      onSignedOut?.();
+    } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
+      const cached = getCachedStaffAuth();
+      if (cached && cached.uid === session.user.id) {
+        setCachedStaffAuth({
+          uid: session.user.id,
+          email: session.user.email || cached.email || '',
+          role: cached.role
+        });
+      }
+    }
+  });
+  return () => {
+    data?.subscription?.unsubscribe();
+  };
 };
 
 // ==========================================
@@ -222,15 +433,8 @@ export const seedDatabaseIfEmpty = async () => {
     return;
   }
   try {
-    if (!(await hasSupabaseSession())) return;
-    const { data: sessionData } = await supabase.auth.getSession();
-    const { data: staff, error: staffError } = await supabase
-      .from('users')
-      .select('role')
-      .eq('id', sessionData.session.user.id)
-      .single();
-    if (staffError) throw staffError;
-    if (staff.role !== 'manager') return;
+    const role = await getAuthenticatedStaffRole();
+    if (role !== 'manager') return;
 
     const { data: cats } = await supabase.from('categories').select('id').limit(1);
     if (cats && cats.length > 0) {
@@ -1615,26 +1819,56 @@ export const authenticateStaff = async (loginId, password) => {
   if (error) throw error;
 
   const user = data.user;
-  const { data: userDoc, error: roleError } = await supabase
-    .from('users')
-    .select('role')
-    .eq('id', user.id)
-    .single();
+  let userDoc = null;
+  let roleError = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await supabase
+      .from('users')
+      .select('role')
+      .eq('id', user.id)
+      .single();
+    userDoc = result.data;
+    roleError = result.error;
+    if (!roleError || !isTransientAuthError(roleError)) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+
   if (roleError) {
-    await supabase.auth.signOut();
+    const cached = getCachedStaffAuth();
+    if (isTransientAuthError(roleError) && cached && cached.uid === user.id) {
+      return { role: cached.role, email: user.email, uid: user.id };
+    }
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    clearCachedStaffAuth();
     throw new Error('This Supabase account has no staff role assigned.', { cause: roleError });
   }
-  if (!['manager', 'employee'].includes(userDoc.role)) {
-    await supabase.auth.signOut();
+  if (!isValidStaffRole(userDoc?.role)) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    clearCachedStaffAuth();
     throw new Error('This account does not have an authorized staff role.');
   }
+
+  setCachedStaffAuth({ uid: user.id, email: user.email || email, role: userDoc.role });
   return { role: userDoc.role, email: user.email, uid: user.id };
 };
 
 export const signOutStaff = async () => {
+  clearCachedStaffAuth();
+  try {
+    localStorage.removeItem('kukooo_session');
+  } catch {
+    // Ignore storage error
+  }
   if (!isSupabaseConfigured || !supabase) return;
   const { error } = await supabase.auth.signOut();
-  if (error) throw error;
+  if (error) {
+    if (isTransientAuthError(error)) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      return;
+    }
+    throw error;
+  }
 };
 
 export const getOrderTracking = async (orderId, trackingToken) => {

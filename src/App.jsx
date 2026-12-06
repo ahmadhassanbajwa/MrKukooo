@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, Suspense, Component } 
 import { 
   isSupabaseConfigured,
   getAuthenticatedStaffRole,
+  getCachedStaffAuth,
+  clearCachedStaffAuth,
+  isTransientAuthError,
+  subscribeToAuthSessionChanges,
   getTodayDateRange,
   signOutStaff,
   seedDatabaseIfEmpty,
@@ -92,7 +96,9 @@ const getCachedData = (key, fallback) => {
 };
 
 const clearStaffCachedData = () => {
+  clearCachedStaffAuth();
   [
+    'kukooo_session',
     'kukooo_orders',
     'kukooo_products',
     'kukooo_ingredients',
@@ -230,36 +236,60 @@ export default function App() {
     return () => clearTimeout(splashTimer);
   }, []);
 
-  // Routing and Staff Session
+  // Routing and Staff Session (hydrated from persistent cache)
   const [currentView, setCurrentView] = useState(() => {
-    return localStorage.getItem('kukooo_session') || 'home';
+    return localStorage.getItem('kukooo_session') || getCachedStaffAuth()?.role || 'home';
   }); // 'home' | 'staff-login' | 'manager' | 'employee' | 'pos'
   
   const [staffSession, setStaffSession] = useState(() => {
-    return localStorage.getItem('kukooo_session') || null; // 'manager' | 'employee' | null
+    return localStorage.getItem('kukooo_session') || getCachedStaffAuth()?.role || null; // 'manager' | 'employee' | null
   });
 
   useEffect(() => {
     let active = true;
+
+    const handleSessionInvalidated = () => {
+      if (!active) return;
+      clearStaffCachedData();
+      setStaffSession(null);
+      setCurrentView(prev => (['manager', 'employee', 'pos'].includes(prev) ? 'staff-login' : prev));
+    };
+
+    const unsubscribeAuth = subscribeToAuthSessionChanges(() => {
+      handleSessionInvalidated();
+    });
+
     const verifyStaffSession = async () => {
       if (!staffSession) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       try {
         const role = await getAuthenticatedStaffRole();
         if (!active || role === staffSession) return;
-        clearStaffCachedData();
-        setStaffSession(null);
-        setCurrentView('staff-login');
+        handleSessionInvalidated();
       } catch (error) {
+        if (isTransientAuthError(error)) {
+          console.warn('Transient error verifying staff session; keeping cached session:', error.message);
+          return;
+        }
         console.error('Could not verify saved staff session:', error);
-        if (!active) return;
-        clearStaffCachedData();
-        setStaffSession(null);
-        setCurrentView('staff-login');
+        handleSessionInvalidated();
       }
     };
+
     verifyStaffSession();
+
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === 'hidden') return;
+      verifyStaffSession();
+    };
+    window.addEventListener('online', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+
     return () => {
       active = false;
+      unsubscribeAuth();
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
     };
   }, [staffSession]);
 
@@ -1050,7 +1080,7 @@ export default function App() {
             vouchers={vouchers}
             voucherSettings={voucherSettings}
             placeOrder={placeOrder}
-            navigateToStaffLogin={() => setCurrentView('staff-login')}
+            navigateToStaffLogin={() => setCurrentView(staffSession || 'staff-login')}
           />
         );
     }
@@ -1113,6 +1143,7 @@ class AppErrorBoundary extends Component {
             <button
               onClick={() => {
                 localStorage.removeItem('kukooo_session');
+                localStorage.removeItem('kukooo_staff_role_cache');
                 window.location.reload();
               }}
               className="bg-gray-100 text-gray-700 font-medium px-4 py-2 rounded-md text-sm cursor-pointer hover:bg-gray-200 transition-colors"

@@ -10,7 +10,6 @@ import OrderTrackerDrawer from './OrderTrackerDrawer';
 import ReceiptModal from './ReceiptModal';
 import ReviewSection from './ReviewSection';
 import { getHours, formatTime, DAYS_OF_WEEK } from '../../utils/restaurantHours';
-import { getWhatsAppLink } from '../../utils/whatsapp';
 
 export default function CustomerView({
   categories = [],
@@ -444,7 +443,7 @@ export default function CustomerView({
 
             {/* WhatsApp contact link */}
             <a
-              href={getWhatsAppLink('+923094101580', '')}
+              href="https://wa.me/+923094101580"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-sm font-black text-white hover:text-secondary transition-colors"
