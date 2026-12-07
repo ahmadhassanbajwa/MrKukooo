@@ -423,11 +423,11 @@ export default function EmployeeDashboard({
               {isExpanded && (
                 <div className="p-4 md:p-6 bg-gray-50/50">
                   {sortedList.length > 0 ? (
-                    <div className="flex flex-row overflow-x-auto gap-5 pb-4 snap-x no-scrollbar">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
                       {sortedList.map((order) => (
                         <div 
                           key={order.order_id} 
-                          className={`bg-white rounded-2xl border border-gray-150 p-5 space-y-4 shadow-xs hover:shadow-md transition-all relative shrink-0 w-full sm:w-[320px] md:w-[350px] snap-center ${
+                          className={`bg-white rounded-2xl border border-gray-150 p-5 space-y-4 shadow-xs hover:shadow-md transition-all relative w-full min-w-0 ${
                             order.status === 'Pending' ? 'border-l-4 border-l-primary' : ''
                           }`}
                         >
