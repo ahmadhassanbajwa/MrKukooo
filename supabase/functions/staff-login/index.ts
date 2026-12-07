@@ -1,8 +1,9 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "@supabase/supabase-js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -43,15 +44,25 @@ Deno.serve(async (request: Request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-    console.error("Staff username sign-in is missing Supabase server configuration.");
+    console.error(
+      "Staff username sign-in is missing Supabase server configuration.",
+    );
     return jsonResponse({ error: "Username sign-in is not configured." }, 500);
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
   });
   const authClient = createClient(supabaseUrl, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
   });
 
   try {
@@ -63,17 +74,21 @@ Deno.serve(async (request: Request) => {
 
     if (lookupError) {
       console.error("Staff username lookup failed:", lookupError.message);
-      return jsonResponse({ error: "Username sign-in is temporarily unavailable." }, 503);
+      return jsonResponse({
+        error: "Username sign-in is temporarily unavailable.",
+      }, 503);
     }
 
     if (!staff?.email) {
       return jsonResponse(invalidCredentials, 401);
     }
 
-    const { data, error: authError } = await authClient.auth.signInWithPassword({
-      email: staff.email,
-      password,
-    });
+    const { data, error: authError } = await authClient.auth.signInWithPassword(
+      {
+        email: staff.email,
+        password,
+      },
+    );
 
     if (authError || !data.session) {
       return jsonResponse(invalidCredentials, 401);
@@ -88,6 +103,8 @@ Deno.serve(async (request: Request) => {
       "Staff username sign-in failed:",
       error instanceof Error ? error.message : "Unknown server error",
     );
-    return jsonResponse({ error: "Username sign-in is temporarily unavailable." }, 503);
+    return jsonResponse({
+      error: "Username sign-in is temporarily unavailable.",
+    }, 503);
   }
 });
