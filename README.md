@@ -76,6 +76,37 @@ staff-only order status permissions, and corrected order-completion trigger.
 Managers can change the storefront category sequence in the Categories section
 of the manager portal using the up/down controls.
 
+### Staff usernames
+
+Staff may sign in with either their Supabase Auth email or a username. To enable
+username sign-in on an existing project:
+
+1. Run `supabase/migrations/20261207000000_add_staff_usernames.sql` in the
+   Supabase SQL Editor.
+2. Link this repository to that Supabase project with the Supabase CLI and
+   deploy `supabase/functions/staff-login`:
+   ```bash
+   supabase link --project-ref <project-ref>
+   supabase functions deploy staff-login
+   ```
+3. Add a unique lowercase username to each staff row in `public.users`. For
+   example:
+   ```sql
+   INSERT INTO public.users (id, email, role, username)
+   VALUES ('<auth-user-uid>', 'staff@example.com', 'employee', 'staffname')
+   ON CONFLICT (id) DO UPDATE
+   SET email = EXCLUDED.email,
+       role = EXCLUDED.role,
+       username = EXCLUDED.username;
+   ```
+
+Usernames must be 3–32 characters, start with a letter or number, and contain
+only lowercase letters, numbers, periods, underscores, or hyphens. The
+`staff-login` Edge Function resolves usernames privately and returns a Supabase
+Auth session; staff email addresses and the service-role key are never exposed
+to the browser. Keep the function deployed to the same Supabase project used by
+the app.
+
 ## 🌐 How to Upload to GitHub & Deploy to Vercel
 
 The directory is fully set up as a standard single-page app and is ready for Vercel deployment.

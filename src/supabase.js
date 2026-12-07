@@ -1812,13 +1812,44 @@ export const authenticateStaff = async (loginId, password) => {
     throw new Error('Configure Supabase Auth before signing in to staff tools.');
   }
 
+  let user;
   let email = normalizedLogin;
-  if (!email.includes('@')) email = `${normalizedLogin}@mrkukooo.com`;
+  if (normalizedLogin.includes('@')) {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    user = data.user;
+    email = user?.email || email;
+  } else {
+    const { data, error } = await supabase.functions.invoke('staff-login', {
+      body: { username: normalizedLogin, password }
+    });
+    if (error) {
+      if (error.context instanceof Response) {
+        const errorBody = await error.context.json().catch(() => null);
+        if (typeof errorBody?.error === 'string') {
+          throw new Error(errorBody.error);
+        }
+      }
+      throw error;
+    }
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) throw error;
+    if (typeof data?.access_token !== 'string' || typeof data?.refresh_token !== 'string') {
+      throw new Error('Username sign-in did not return an authentication session.');
+    }
 
-  const user = data.user;
+    const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token
+    });
+    if (sessionError) throw sessionError;
+    user = sessionData.user;
+    email = user?.email || '';
+  }
+
+  if (!user) {
+    throw new Error('Supabase did not return an authenticated staff user.');
+  }
+
   let userDoc = null;
   let roleError = null;
 

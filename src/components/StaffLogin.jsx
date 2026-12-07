@@ -101,7 +101,7 @@ export default function StaffLogin({ onLogin, navigateToHome }) {
         <form onSubmit={handleLoginSubmit} autoComplete="off" className="space-y-4">
           <div className="space-y-1">
             <label className="block text-xs font-semibold text-gray-700">
-              {role === 'manager' ? 'Manager ID / Email' : 'Employee ID / Email'}
+              {role === 'manager' ? 'Manager username or email' : 'Employee username or email'}
             </label>
             <div className="relative">
               <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -110,7 +110,7 @@ export default function StaffLogin({ onLogin, navigateToHome }) {
                 autoComplete="off"
                 data-lpignore="true"
                 data-form-type="other"
-                placeholder={role === 'manager' ? "manager" : "employee"}
+                placeholder="Enter your username or email"
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
                 className="w-full bg-white border border-gray-250 pl-10 pr-4 py-2.5 rounded-md font-medium text-gray-900 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-colors"
