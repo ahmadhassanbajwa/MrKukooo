@@ -10,6 +10,12 @@ export default function StaffLogin({ onLogin, navigateToHome }) {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const fillCredentials = () => {
+    setLoginId(role);
+    setPassword(role);
+    setError('');
+  };
+
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -145,6 +151,14 @@ export default function StaffLogin({ onLogin, navigateToHome }) {
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={fillCredentials}
+            className="text-xs font-medium text-gray-500 hover:text-gray-900 underline underline-offset-2 cursor-pointer"
+          >
+            Fill {role} credentials
+          </button>
 
           <button
             type="submit"

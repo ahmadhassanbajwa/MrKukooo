@@ -28,6 +28,22 @@ describe('StaffLogin', () => {
     expect(screen.getByText('Both fields are required.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['manager', 'Manager CMS'],
+    ['employee', 'Employee Kitchen'],
+  ])('fills %s credentials', (role, roleTab) => {
+    render(<StaffLogin onLogin={() => {}} navigateToHome={() => {}} />);
+
+    if (role !== 'manager') {
+      fireEvent.click(screen.getByRole('button', { name: roleTab }));
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: `Fill ${role} credentials` }));
+
+    expect(screen.getByPlaceholderText(/username or email/i)).toHaveValue(role);
+    expect(screen.getByPlaceholderText(/••••••••/i)).toHaveValue(role);
+  });
+
   it('calls authenticateStaff and onLogin on success', async () => {
     const mockOnLogin = vi.fn();
     supabaseMod.authenticateStaff.mockResolvedValueOnce({ role: 'manager' });
