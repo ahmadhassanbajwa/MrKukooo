@@ -259,7 +259,7 @@ export default function EmployeeDashboard({
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex flex-col font-sans">
+    <div className="bg-[#F8F9FA] flex flex-col font-sans">
       
       {/* Header */}
       <header className="bg-accent text-white px-3 sm:px-6 py-2.5 sm:py-4 border-b-4 border-secondary flex justify-between items-center shadow-sm shrink-0">
@@ -423,11 +423,11 @@ export default function EmployeeDashboard({
               {isExpanded && (
                 <div className="p-4 md:p-6 bg-gray-50/50">
                   {sortedList.length > 0 ? (
-                    <div className="flex h-fit w-full flex-nowrap items-start gap-5 overflow-x-auto overflow-y-hidden pb-2 snap-x snap-mandatory">
+                    <div className="flex h-auto w-full flex-nowrap items-start gap-5 overflow-x-auto overflow-y-hidden pb-2 snap-x snap-mandatory">
                       {sortedList.map((order) => (
                         <div 
                           key={order.order_id} 
-                          className={`bg-white rounded-2xl border border-gray-150 p-5 space-y-4 shadow-xs hover:shadow-md transition-all relative w-[min(85vw,520px)] shrink-0 snap-start ${
+                          className={`bg-white rounded-2xl border border-gray-150 p-5 space-y-4 shadow-xs hover:shadow-md transition-all relative w-[min(85vw,350px)] shrink-0 snap-start ${
                             order.status === 'Pending' ? 'border-l-4 border-l-primary' : ''
                           }`}
                         >
